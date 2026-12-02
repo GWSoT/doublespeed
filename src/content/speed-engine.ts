@@ -92,6 +92,7 @@ export function createSpeedEngine(options: SpeedEngineOptions): SpeedEngine {
       readyState: video.readyState,
       duration: video.duration,
       playbackRate: video.playbackRate,
+      seeking: video.seeking,
     };
   }
 

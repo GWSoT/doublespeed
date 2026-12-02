@@ -16,7 +16,7 @@ const DEFAULT = 2;
 const SOURCE = '1|https://example.com/a.webm';
 
 function snap(overrides: Partial<VideoSnapshot> = {}): VideoSnapshot {
-  return { source: SOURCE, readyState: 4, duration: 30, playbackRate: 1, ...overrides };
+  return { source: SOURCE, readyState: 4, duration: 30, playbackRate: 1, seeking: false, ...overrides };
 }
 
 /** Feeds snapshots through `onMedia` the way the content script does, returning every step. */
@@ -168,6 +168,145 @@ describe('onRateChange', () => {
       const state: VideoState = { ...appliedAt2(), status };
       expect(onRateChange(state, snap({ playbackRate: 1 }), 100, null, DEFAULT).action).toEqual({ kind: 'none' });
     }
+  });
+});
+
+describe('holds: a speed of 0 is the site stopping the video, not a speed', () => {
+  /** The user presses on a seek bar at `at`; the site holds the video 5 ms later. */
+  function scrubStart(state: VideoState, at: number): VideoState {
+    const step = onRateChange(state, snap({ playbackRate: 0 }), at + 5, at, DEFAULT);
+    expect(step.action).toEqual({ kind: 'none' });
+    return step.state;
+  }
+  /** The site lets go with its own speed (1×) at `at`; `inputAt` is the press that began the scrub. */
+  const release = (state: VideoState, at: number, inputAt: number | null) =>
+    onRateChange(state, snap({ playbackRate: 1 }), at, inputAt, DEFAULT);
+
+  it('a hold right after the user’s input is neither their choice nor undone', () => {
+    const held = scrubStart(appliedAt2(), 1000);
+    expect(held).toMatchObject({ override: null, resets: [] });
+  });
+
+  it('the release after a quick click goes back to the default, not to the site’s 1×', () => {
+    const step = release(scrubStart(appliedAt2(), 1000), 1080, 1000);
+    expect(step.action).toEqual({ kind: 'set-rate', rate: DEFAULT });
+    expect(step.state.override).toBeNull();
+  });
+
+  it('the release after a long drag goes back to the default too, not to 0', () => {
+    const step = release(scrubStart(appliedAt2(), 1000), 1000 + USER_INPUT_WINDOW_MS + 800, 1000);
+    expect(step.action).toEqual({ kind: 'set-rate', rate: DEFAULT });
+    expect(step.state.override).toBeNull();
+  });
+
+  it('the release goes back to the user’s override when they have one', () => {
+    const overridden = onRateChange(appliedAt2(), snap({ playbackRate: 1.5 }), 500, 450, DEFAULT).state;
+    const step = release(scrubStart(overridden, 3000), 3080, 3000);
+    expect(step.action).toEqual({ kind: 'set-rate', rate: 1.5 });
+    expect(step.state.override).toBe(1.5);
+  });
+
+  it('a release that lands on the target speed needs nothing', () => {
+    const held = scrubStart(appliedAt2(), 1000);
+    const step = onRateChange(held, snap({ playbackRate: DEFAULT }), 1080, 1000, DEFAULT);
+    expect(step.action).toEqual({ kind: 'none' });
+    expect(step.state.override).toBeNull();
+  });
+
+  it('after the release, a speed the user picks is their choice again', () => {
+    let state = release(scrubStart(appliedAt2(), 1000), 1080, 1000).state;
+    state = onRateChange(state, snap({ playbackRate: DEFAULT }), 1081, 1000, DEFAULT).state; // our echo
+    const step = onRateChange(state, snap({ playbackRate: 1.5 }), 5050, 5000, DEFAULT);
+    expect(step.action).toEqual({ kind: 'none' });
+    expect(step.state.override).toBe(1.5);
+  });
+
+  it('scrubbing again and again never triggers the back-off', () => {
+    let state = appliedAt2();
+    for (let i = 1; i <= RESET_LIMIT * 3; i++) {
+      const at = i * 300;
+      const step = release(scrubStart(state, at), at + 80, at);
+      expect(step.action).toEqual({ kind: 'set-rate', rate: DEFAULT });
+      state = onRateChange(step.state, snap({ playbackRate: DEFAULT }), at + 81, at, DEFAULT).state; // our echo
+    }
+    expect(state).toMatchObject({ status: 'applied', resets: [] });
+  });
+
+  it('a click too quick for the hold to be seen: the 1× that comes with the seek isn’t a choice', () => {
+    // Press and release in one go: both of the site's events read its last write, 1×.
+    const first = onRateChange(appliedAt2(), snap({ playbackRate: 1, seeking: true }), 1005, 1000, DEFAULT);
+    expect(first.action).toEqual({ kind: 'set-rate', rate: DEFAULT });
+    expect(first.state).toMatchObject({ override: null, resets: [] });
+    // The site's second event reads the speed we just set, and then our own echo arrives.
+    const second = onRateChange(first.state, snap({ playbackRate: DEFAULT, seeking: true }), 1006, 1000, DEFAULT);
+    const echo = onRateChange(second.state, snap({ playbackRate: DEFAULT }), 1007, 1000, DEFAULT);
+    for (const step of [second, echo]) {
+      expect(step.action).toEqual({ kind: 'none' });
+      expect(step.state).toMatchObject({ override: null, resets: [], status: 'applied' });
+    }
+  });
+
+  it('one input covers one seek: a second change with the same seek is an ordinary site reset', () => {
+    const first = onRateChange(appliedAt2(), snap({ playbackRate: 1, seeking: true }), 1005, 1000, DEFAULT);
+    const echoed = onRateChange(first.state, snap({ playbackRate: DEFAULT, seeking: true }), 1006, 1000, DEFAULT).state;
+    const again = onRateChange(echoed, snap({ playbackRate: 1, seeking: true }), 1050, 1000, DEFAULT);
+    expect(again.action).toEqual({ kind: 'set-rate', rate: DEFAULT });
+    expect(again.state.resets).toEqual([1050]);
+  });
+
+  it('a speed picked while nothing is seeking is still the user’s choice', () => {
+    const step = onRateChange(appliedAt2(), snap({ playbackRate: 1 }), 1005, 1000, DEFAULT);
+    expect(step.action).toEqual({ kind: 'none' });
+    expect(step.state.override).toBe(1);
+  });
+
+  it('a hold with no input is left alone, and its release is an ordinary site reset', () => {
+    const held = onRateChange(appliedAt2(), snap({ playbackRate: 0 }), 4000, null, DEFAULT);
+    expect(held.action).toEqual({ kind: 'none' });
+    const step = release(held.state, 4500, null);
+    expect(step.action).toEqual({ kind: 'set-rate', rate: DEFAULT });
+    expect(step.state.resets).toEqual([4500]);
+  });
+
+  it('one input covers one hold: a site that holds and lets go in a loop is still backed off from', () => {
+    let state = appliedAt2();
+    const actions = [];
+    for (let i = 0; i <= RESET_LIMIT + 1; i++) {
+      const at = 1000 + i * 20;
+      state = onRateChange(state, snap({ playbackRate: 0 }), at, 1000, DEFAULT).state;
+      const step = release(state, at + 5, 1000);
+      actions.push(step.action.kind);
+      state = onRateChange(step.state, snap({ playbackRate: DEFAULT }), at + 6, 1000, DEFAULT).state; // our echo
+    }
+    // The first release is the user's scrub; the next RESET_LIMIT are undone; then we stop.
+    expect(actions).toEqual([...Array<string>(RESET_LIMIT + 1).fill('set-rate'), 'none']);
+    expect(state.status).toBe('yielded');
+  });
+
+  it('a video held still when its source loads gets the default at the release', () => {
+    const [loaded] = media(snap({ playbackRate: 0 }));
+    expect(loaded!.action).toEqual({ kind: 'none' });
+    expect(loaded!.state).toMatchObject({ status: 'applied', rateBefore: null });
+    const step = onRateChange(loaded!.state, snap({ playbackRate: 1 }), 20, null, DEFAULT);
+    expect(step.action).toEqual({ kind: 'set-rate', rate: DEFAULT });
+    // The speed to put back when the site is turned off is the site's own, not the hold's 0.
+    expect(step.state.rateBefore).toBe(1);
+    expect(onDisable(step.state, snap({ playbackRate: DEFAULT }))).toEqual({ kind: 'set-rate', rate: 1 });
+  });
+
+  it('turning the site off during a hold made at load leaves the video to the site', () => {
+    const [loaded] = media(snap({ playbackRate: 0 }));
+    expect(onDisable(loaded!.state, snap({ playbackRate: 0 }))).toEqual({ kind: 'none' });
+  });
+
+  it('our controls take a held video over', () => {
+    const held = scrubStart(appliedAt2(), 1000);
+    const control = onControl(held, snap({ playbackRate: 0 }), 'toggle-speed', DEFAULT)!;
+    expect(control.action).toEqual({ kind: 'set-rate', rate: 1 });
+    const echoed = onRateChange(control.state, snap({ playbackRate: 1 }), 1500, 1000, DEFAULT).state;
+    // The site's later write is no longer a release: with no input nearby it's a site reset.
+    const step = onRateChange(echoed, snap({ playbackRate: DEFAULT }), 4000, 1000, DEFAULT);
+    expect(step.action).toEqual({ kind: 'set-rate', rate: 1 });
   });
 });
 

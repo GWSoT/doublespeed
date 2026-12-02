@@ -82,6 +82,7 @@ The extension has no server and makes no network requests. Everything comes from
 | **Override** | The user's in-the-moment speed for one video, made through our controls or the site's own. Lasts until that video's source changes. |
 | **Site reset** | A speed change the site made with no user input nearby. Undone by re-applying the video's target speed. |
 | **Target speed** | What a video should be playing at: its override if it has one, else the default speed. |
+| **Hold** | A speed of 0, which a site sets to stop a video without pausing it. Facebook holds a reel while the pointer is down on its seek bar, and while the reel loads. Never an override and never undone. |
 | **Live video** | A video whose `duration` is `Infinity`. Left alone entirely, even when rewound. |
 | **Page site** | The hostname in the tab's address bar. Rules for embedded iframes follow the page site, not the iframe's own origin. |
 | **Site rule** | A stored entry for a site pattern. In v1 its only field is `disabled`. |
@@ -102,9 +103,16 @@ For each video, in each frame:
 3. **User change.** A `ratechange` within ~1 s of a trusted `pointerdown` or `keydown` in that
    frame becomes the video's override, if that input came after rule 1 applied the default to
    the current source. A click on "next video" happens before the new source loads, so the
-   site's reset that follows it is rule 4, not a choice.
+   site's reset that follows it is rule 4, not a choice. Three changes are never a choice,
+   however soon after the input, because that input was a seek: a hold, the speed a site sets
+   when it lets go of one, and a change that arrives while the video is seeking.
 4. **Site reset.** Any other `ratechange` is re-set to the target speed. If a site resets more
    than ~5 times in ~10 s for one source, we stop fighting that source so we don't loop.
+   A hold is the exception: it's left alone, and the speed the site sets when it lets go is
+   re-set to the target speed. A video held when its source loads gets the default speed at
+   that point, and the speed remembered for it is the one the site let go with. The re-set
+   after the user's own seek doesn't count towards the limit, once per input, so seeking again
+   and again never costs the default.
 5. **Our controls.** Shortcuts and the popup's −/+ set an override on every video in the tab
    and show the speed label over the ones in view. Up and down step from each video's own
    speed; the toggle sends any speed other than 1× to 1×, and 1× to the default. A source the

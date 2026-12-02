@@ -1,0 +1,44 @@
+<!doctype html>
+<meta charset="utf-8" />
+<title>scrub</title>
+<video id="v" src="/media/clip.webm?item=1" muted preload="auto"></video>
+<div id="bar" style="width: 300px; height: 20px; background: #888"></div>
+<button id="pick" data-rate="1.5">1.5×</button>
+<script>
+  // Like Facebook's reels: while the pointer is down on the seek bar the player holds the video
+  // still with a speed of 0, and on release it puts back its own speed (1×) and seeks.
+  const video = document.getElementById('v');
+  const bar = document.getElementById('bar');
+  window.seeks = 0; // seeks the bar has made
+  bar.addEventListener('pointerdown', (event) => {
+    bar.setPointerCapture(event.pointerId);
+    video.playbackRate = 0;
+  });
+  bar.addEventListener('pointerup', (event) => {
+    const { left, width } = bar.getBoundingClientRect();
+    video.playbackRate = 1;
+    video.currentTime = Math.min(1, Math.max(0, (event.clientX - left) / width)) * video.duration;
+    window.seeks++;
+  });
+  // With ?held, also like Facebook: the video is held still while it loads, and let go with
+  // the player's own speed once it can play.
+  if (location.search.includes('held')) {
+    video.playbackRate = 0;
+    video.addEventListener('canplay', () => {
+      video.playbackRate = 1;
+    });
+  }
+  const pick = document.getElementById('pick');
+  pick.addEventListener('click', () => {
+    video.playbackRate = Number(pick.dataset.rate);
+  });
+  // The player holding the video still by itself, with no input (waiting for a buffer, say).
+  window.player = {
+    hold: () => {
+      video.playbackRate = 0;
+    },
+    release: () => {
+      video.playbackRate = 1;
+    },
+  };
+</script>
