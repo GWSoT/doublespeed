@@ -333,7 +333,7 @@ describe('holds: a speed of 0 is the site stopping the video, not a speed', () =
     expect(step.action).toEqual({ kind: 'set-rate', rate: 2.25 });
   });
 
-  it('input just before a release is used up by it: our echo arriving late isn’t a choice', () => {
+  it('our echo arriving late, after a release right after a click, isn’t a choice', () => {
     const [loaded] = media(snap({ playbackRate: 0 }));
     // The player lets go with two writes in one go, right after a click: both events read 1×.
     const first = onRateChange(loaded!.state, snap({ playbackRate: 1 }), 20, 10, DEFAULT);
@@ -343,6 +343,28 @@ describe('holds: a speed of 0 is the site stopping the video, not a speed', () =
     const echo = onRateChange(second.state, snap({ playbackRate: DEFAULT }), 22, 10, DEFAULT);
     expect(echo.action).toEqual({ kind: 'none' });
     expect(echo.state).toMatchObject({ override: null, resets: [] });
+  });
+
+  it('a release of the site’s own hold doesn’t use up a click: the speed picked with it is a choice', () => {
+    const held = onRateChange(appliedAt2(), snap({ playbackRate: 0 }), 4000, null, DEFAULT).state;
+    // The press on a menu's 1.5× lands at 4400; the site happens to let go before the click.
+    let state = release(held, 4450, 4400).state;
+    state = onRateChange(state, snap({ playbackRate: DEFAULT }), 4451, 4400, DEFAULT).state; // our echo
+    const step = onRateChange(state, snap({ playbackRate: 1.5 }), 4500, 4400, DEFAULT);
+    expect(step.action).toEqual({ kind: 'none' });
+    expect(step.state.override).toBe(1.5);
+  });
+
+  it('our controls before a scrub’s hold is seen: the hold is still the user’s, and its release uncounted', () => {
+    // The press is at 1000 and the shortcut at 1010; the hold's own event arrives after it.
+    const control = onControl(appliedAt2(), snap({ playbackRate: 0 }), 'speed-up', DEFAULT)!;
+    expect(control.action).toEqual({ kind: 'none' });
+    expect(control.state.hold).toBeNull();
+    const held = onRateChange(control.state, snap({ playbackRate: 0 }), 1015, 1010, DEFAULT).state;
+    expect(held.hold).toBe('input');
+    const step = release(held, 1400, 1010);
+    expect(step.action).toEqual({ kind: 'set-rate', rate: 2.25 });
+    expect(step.state.resets).toEqual([]);
   });
 
   it('input read as a seek isn’t read as a choice afterwards: a later write of the site’s is a site reset', () => {
@@ -355,8 +377,9 @@ describe('holds: a speed of 0 is the site stopping the video, not a speed', () =
   });
 
   it('a speed the user picks that is already the target is still their choice', () => {
-    // A menu that writes 1× and then the pick in one go: both events read the pick.
-    const step = onRateChange(appliedAt2(), snap({ playbackRate: DEFAULT }), 1005, 1000, DEFAULT);
+    // A menu that writes 1× and then the pick in one go: two events, and both read the pick.
+    const first = onRateChange(appliedAt2(), snap({ playbackRate: DEFAULT }), 1005, 1000, DEFAULT);
+    const step = onRateChange(first.state, snap({ playbackRate: DEFAULT }), 1006, 1000, DEFAULT);
     expect(step.action).toEqual({ kind: 'none' });
     expect(step.state.override).toBe(DEFAULT);
   });

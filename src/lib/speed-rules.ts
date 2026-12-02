@@ -55,6 +55,12 @@ export interface VideoState {
    * two events that both read the last one.
    */
   expected: readonly number[];
+  /**
+   * The speed of our last write, once every write has had its event. One more event that reads
+   * it is ours too, arriving late: one of the page's events, waiting ahead of it, was counted
+   * in its place. A page's own change back to this speed queues at least two such events.
+   */
+  echoed: number | null;
   /** When we undid recent site resets, for the back-off. */
   resets: readonly number[];
   /**
@@ -64,9 +70,8 @@ export interface VideoState {
    */
   hold: 'input' | 'site' | null;
   /**
-   * The input last read as a seek rather than a speed choice: it began a hold, a hold ended
-   * right after it, or the change after it came with a seek. One input accounts for one such
-   * change.
+   * The input last read as a seek rather than a speed choice: it began a hold, or the change
+   * after it came with a seek. One input accounts for one such change.
    */
   seekInputAt: number | null;
 }
@@ -98,6 +103,7 @@ function fresh(source: string, status: VideoStatus): VideoState {
     appliedAt: null,
     override: null,
     expected: [],
+    echoed: null,
     resets: [],
     hold: null,
     seekInputAt: null,
@@ -105,7 +111,7 @@ function fresh(source: string, status: VideoStatus): VideoState {
 }
 
 function setRate(state: VideoState, rate: number): Step {
-  return { state: { ...state, expected: [...state.expected, rate] }, action: { kind: 'set-rate', rate } };
+  return { state: { ...state, expected: [...state.expected, rate], echoed: null }, action: { kind: 'set-rate', rate } };
 }
 
 /**
@@ -183,10 +189,11 @@ export function onControl(
   if (!prev || prev.source !== snap.source || (prev.status !== 'applied' && prev.status !== 'yielded')) return null;
   // A held video stays held: the command counts from the speed the video is going back to,
   // and the new override arrives when the site lets go. The video's own speed tells of a hold
-  // the rules didn't see begin (on a source they had yielded).
+  // the rules haven't seen begin: on a source they had yielded it's recorded here, and on any
+  // other its `ratechange` is still on its way and says whose hold it is.
   const held = prev.hold !== null || snap.playbackRate === 0;
   const speed = commandedSpeed(command, held ? targetSpeed(prev, defaultSpeed) : snap.playbackRate, defaultSpeed);
-  const hold = held ? (prev.hold ?? 'site') : null;
+  const hold = prev.hold ?? (held && prev.status === 'yielded' ? 'site' : null);
   const state: VideoState = { ...prev, status: 'applied', override: speed, resets: [], hold };
   const step = held || snap.playbackRate === speed ? { state, action: NONE } : setRate(state, speed);
   return { ...step, speed };
@@ -209,10 +216,13 @@ export function onRateChange(
   // Rule 2: the echo of one of our own changes. The video is still at the last speed we set,
   // so this event is one of ours; it accounts for the oldest write still waiting.
   if (prev.expected.length > 0 && rate === prev.expected.at(-1)) {
-    return { state: { ...prev, expected: prev.expected.slice(1) }, action: NONE };
+    const expected = prev.expected.slice(1);
+    return { state: { ...prev, expected, echoed: expected.length === 0 ? rate : null }, action: NONE };
   }
   // Someone else changed the speed after our writes: what's left of them can't be told apart.
-  const state: VideoState = { ...prev, expected: [] };
+  const state: VideoState = { ...prev, expected: [], echoed: null };
+  // Our own echo, late: nothing changed, so there's nothing to choose and nothing to undo.
+  if (rate === prev.echoed) return { state, action: NONE };
 
   // The input must come after the rules took over this source: a click on "next video" lands
   // before the new source loads, so the site's reset that follows it isn't mistaken for a
@@ -240,10 +250,7 @@ export function onRateChange(
   // A hold ends: the site put back its own speed, which is no choice either, however soon
   // after the input. The video goes back to its target speed.
   if (state.hold !== null) {
-    // Input just before the release is used up by it: the site's events still waiting, and
-    // our echo after them, aren't a choice.
-    const seekInputAt = freshInput ? lastInputAt : state.seekInputAt;
-    const released: VideoState = { ...state, hold: null, rateBefore: state.rateBefore ?? rate, seekInputAt };
+    const released: VideoState = { ...state, hold: null, rateBefore: state.rateBefore ?? rate };
     // The user's scrub can't loop, so it doesn't count towards the back-off: seeking again
     // and again must never cost the default. Nor does the release of a video held since its
     // source loaded, which is rule 1 arriving late. Any other hold of the site's is rule 4's.
