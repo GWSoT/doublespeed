@@ -64,8 +64,9 @@ export interface VideoState {
    */
   hold: 'input' | 'site' | null;
   /**
-   * The input last read as a seek rather than a speed choice: it began a hold, or the change
-   * after it came with a seek. One input accounts for one such change.
+   * The input last read as a seek rather than a speed choice: it began a hold, a hold ended
+   * right after it, or the change after it came with a seek. One input accounts for one such
+   * change.
    */
   seekInputAt: number | null;
 }
@@ -181,10 +182,12 @@ export function onControl(
 ): (Step & { speed: number }) | null {
   if (!prev || prev.source !== snap.source || (prev.status !== 'applied' && prev.status !== 'yielded')) return null;
   // A held video stays held: the command counts from the speed the video is going back to,
-  // and the new override arrives when the site lets go.
-  const held = prev.hold !== null;
+  // and the new override arrives when the site lets go. The video's own speed tells of a hold
+  // the rules didn't see begin (on a source they had yielded).
+  const held = prev.hold !== null || snap.playbackRate === 0;
   const speed = commandedSpeed(command, held ? targetSpeed(prev, defaultSpeed) : snap.playbackRate, defaultSpeed);
-  const state: VideoState = { ...prev, status: 'applied', override: speed, resets: [] };
+  const hold = held ? (prev.hold ?? 'site') : null;
+  const state: VideoState = { ...prev, status: 'applied', override: speed, resets: [], hold };
   const step = held || snap.playbackRate === speed ? { state, action: NONE } : setRate(state, speed);
   return { ...step, speed };
 }
@@ -237,7 +240,10 @@ export function onRateChange(
   // A hold ends: the site put back its own speed, which is no choice either, however soon
   // after the input. The video goes back to its target speed.
   if (state.hold !== null) {
-    const released: VideoState = { ...state, hold: null, rateBefore: state.rateBefore ?? rate };
+    // Input just before the release is used up by it: the site's events still waiting, and
+    // our echo after them, aren't a choice.
+    const seekInputAt = freshInput ? lastInputAt : state.seekInputAt;
+    const released: VideoState = { ...state, hold: null, rateBefore: state.rateBefore ?? rate, seekInputAt };
     // The user's scrub can't loop, so it doesn't count towards the back-off: seeking again
     // and again must never cost the default. Nor does the release of a video held since its
     // source loaded, which is rule 1 arriving late. Any other hold of the site's is rule 4's.

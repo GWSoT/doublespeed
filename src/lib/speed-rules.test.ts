@@ -323,6 +323,28 @@ describe('holds: a speed of 0 is the site stopping the video, not a speed', () =
     expect(onDisable(step.state, snap({ playbackRate: 1 }))).toEqual({ kind: 'set-rate', rate: 1.5 });
   });
 
+  it('our controls on a yielded source that the site is holding wait for the release too', () => {
+    const yielded: VideoState = { ...appliedAt2(), status: 'yielded' };
+    const control = onControl(yielded, snap({ playbackRate: 0 }), 'speed-up', DEFAULT)!;
+    expect(control.speed).toBe(2.25);
+    expect(control.action).toEqual({ kind: 'none' });
+    expect(control.state).toMatchObject({ status: 'applied', hold: 'site' });
+    const step = release(control.state, 5000, null);
+    expect(step.action).toEqual({ kind: 'set-rate', rate: 2.25 });
+  });
+
+  it('input just before a release is used up by it: our echo arriving late isn’t a choice', () => {
+    const [loaded] = media(snap({ playbackRate: 0 }));
+    // The player lets go with two writes in one go, right after a click: both events read 1×.
+    const first = onRateChange(loaded!.state, snap({ playbackRate: 1 }), 20, 10, DEFAULT);
+    expect(first.action).toEqual({ kind: 'set-rate', rate: DEFAULT });
+    // Its second event reads the speed we just set and is taken for our echo; then ours arrives.
+    const second = onRateChange(first.state, snap({ playbackRate: DEFAULT }), 21, 10, DEFAULT);
+    const echo = onRateChange(second.state, snap({ playbackRate: DEFAULT }), 22, 10, DEFAULT);
+    expect(echo.action).toEqual({ kind: 'none' });
+    expect(echo.state).toMatchObject({ override: null, resets: [] });
+  });
+
   it('input read as a seek isn’t read as a choice afterwards: a later write of the site’s is a site reset', () => {
     let state = release(scrubStart(appliedAt2(), 1000), 1080, 1000).state;
     state = onRateChange(state, snap({ playbackRate: DEFAULT }), 1081, 1000, DEFAULT).state; // our echo
