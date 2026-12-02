@@ -105,19 +105,21 @@ For each video, in each frame:
    the current source. A click on "next video" happens before the new source loads, so the
    site's reset that follows it is rule 4, not a choice. Three changes are never a choice,
    however soon after the input, because that input was a seek: a hold, the speed a site sets
-   when it lets go of one, and a change that arrives while the video is seeking.
+   when it lets go of one, and a change that arrives while the video is seeking. Input read
+   as a seek isn't read as a choice afterwards: a later change after it is rule 4's.
 4. **Site reset.** Any other `ratechange` is re-set to the target speed. If a site resets more
    than ~5 times in ~10 s for one source, we stop fighting that source so we don't loop.
    A hold is the exception: it's left alone, and the speed the site sets when it lets go is
    re-set to the target speed. A video held when its source loads gets the default speed at
-   that point, and the speed remembered for it is the one the site let go with. The re-set
-   after the user's own seek doesn't count towards the limit, once per input, so seeking again
-   and again never costs the default.
+   that point, and the speed remembered for it is the one the site let go with. That first
+   re-set doesn't count towards the limit, and neither does the one after the user's own seek,
+   once per input, so seeking again and again never costs the default.
 5. **Our controls.** Shortcuts and the popup's −/+ set an override on every video in the tab
    and show the speed label over the ones in view. Up and down step from each video's own
    speed; the toggle sends any speed other than 1× to 1×, and 1× to the default. A source the
-   site wore us down on (rule 4) is taken back. Live videos, and every video on a disabled
-   site, are left alone.
+   site wore us down on (rule 4) is taken back. A held video stays held: the step counts from
+   its target speed, and the override arrives when the site lets go. Live videos, and every
+   video on a disabled site, are left alone.
 6. **Settings change, applied live.** A new default speed moves every video without an
    override. Disabling the page site restores every video to its remembered speed and drops
    its overrides. Enabling it applies the default speed, as if each video were seen for the

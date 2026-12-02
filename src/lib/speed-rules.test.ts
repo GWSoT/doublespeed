@@ -291,6 +291,8 @@ describe('holds: a speed of 0 is the site stopping the video, not a speed', () =
     expect(step.action).toEqual({ kind: 'set-rate', rate: DEFAULT });
     // The speed to put back when the site is turned off is the site's own, not the hold's 0.
     expect(step.state.rateBefore).toBe(1);
+    // Rule 1 arriving late, not a site reset: it leaves the reset limit whole.
+    expect(step.state.resets).toEqual([]);
     expect(onDisable(step.state, snap({ playbackRate: DEFAULT }))).toEqual({ kind: 'set-rate', rate: 1 });
   });
 
@@ -299,14 +301,42 @@ describe('holds: a speed of 0 is the site stopping the video, not a speed', () =
     expect(onDisable(loaded!.state, snap({ playbackRate: 0 }))).toEqual({ kind: 'none' });
   });
 
-  it('our controls take a held video over', () => {
+  it('our controls leave a held video held: the new override arrives at the release', () => {
     const held = scrubStart(appliedAt2(), 1000);
-    const control = onControl(held, snap({ playbackRate: 0 }), 'toggle-speed', DEFAULT)!;
-    expect(control.action).toEqual({ kind: 'set-rate', rate: 1 });
-    const echoed = onRateChange(control.state, snap({ playbackRate: 1 }), 1500, 1000, DEFAULT).state;
-    // The site's later write is no longer a release: with no input nearby it's a site reset.
-    const step = onRateChange(echoed, snap({ playbackRate: DEFAULT }), 4000, 1000, DEFAULT);
+    // Counted from the speed the video is going back to, not from the hold's 0.
+    const control = onControl(held, snap({ playbackRate: 0 }), 'speed-up', DEFAULT)!;
+    expect(control.speed).toBe(2.25);
+    expect(control.action).toEqual({ kind: 'none' });
+    const step = release(control.state, 1400, 1000);
+    expect(step.action).toEqual({ kind: 'set-rate', rate: 2.25 });
+    expect(step.state.override).toBe(2.25);
+  });
+
+  it('our controls during a hold made at load still leave the site its own speed to go back to', () => {
+    const [loaded] = media(snap({ playbackRate: 0 }));
+    const control = onControl(loaded!.state, snap({ playbackRate: 0 }), 'toggle-speed', DEFAULT)!;
+    expect(control.action).toEqual({ kind: 'none' });
+    // The site lets go right after the shortcut's key press: not a choice of 1.5×.
+    const step = onRateChange(control.state, snap({ playbackRate: 1.5 }), 20, 10, DEFAULT);
     expect(step.action).toEqual({ kind: 'set-rate', rate: 1 });
+    expect(step.state).toMatchObject({ override: 1, rateBefore: 1.5 });
+    expect(onDisable(step.state, snap({ playbackRate: 1 }))).toEqual({ kind: 'set-rate', rate: 1.5 });
+  });
+
+  it('input read as a seek isn’t read as a choice afterwards: a later write of the site’s is a site reset', () => {
+    let state = release(scrubStart(appliedAt2(), 1000), 1080, 1000).state;
+    state = onRateChange(state, snap({ playbackRate: DEFAULT }), 1081, 1000, DEFAULT).state; // our echo
+    // The player writes its 1× once more when the seek is done, still within the input window.
+    const step = onRateChange(state, snap({ playbackRate: 1 }), 1300, 1000, DEFAULT);
+    expect(step.action).toEqual({ kind: 'set-rate', rate: DEFAULT });
+    expect(step.state).toMatchObject({ override: null, resets: [1300] });
+  });
+
+  it('a speed the user picks that is already the target is still their choice', () => {
+    // A menu that writes 1× and then the pick in one go: both events read the pick.
+    const step = onRateChange(appliedAt2(), snap({ playbackRate: DEFAULT }), 1005, 1000, DEFAULT);
+    expect(step.action).toEqual({ kind: 'none' });
+    expect(step.state.override).toBe(DEFAULT);
   });
 });
 

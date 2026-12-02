@@ -180,10 +180,12 @@ export function onControl(
   defaultSpeed: number,
 ): (Step & { speed: number }) | null {
   if (!prev || prev.source !== snap.source || (prev.status !== 'applied' && prev.status !== 'yielded')) return null;
-  const speed = commandedSpeed(command, snap.playbackRate, defaultSpeed);
-  // A held video is taken over too: what the site does next is no longer a release.
-  const state: VideoState = { ...prev, status: 'applied', override: speed, resets: [], hold: null };
-  const step = snap.playbackRate === speed ? { state, action: NONE } : setRate(state, speed);
+  // A held video stays held: the command counts from the speed the video is going back to,
+  // and the new override arrives when the site lets go.
+  const held = prev.hold !== null;
+  const speed = commandedSpeed(command, held ? targetSpeed(prev, defaultSpeed) : snap.playbackRate, defaultSpeed);
+  const state: VideoState = { ...prev, status: 'applied', override: speed, resets: [] };
+  const step = held || snap.playbackRate === speed ? { state, action: NONE } : setRate(state, speed);
   return { ...step, speed };
 }
 
@@ -237,21 +239,21 @@ export function onRateChange(
   if (state.hold !== null) {
     const released: VideoState = { ...state, hold: null, rateBefore: state.rateBefore ?? rate };
     // The user's scrub can't loop, so it doesn't count towards the back-off: seeking again
-    // and again must never cost the default. A hold the site made by itself is rule 4's.
-    return state.hold === 'input' ? toTarget(released, rate, defaultSpeed) : undoReset(released, rate, now, defaultSpeed);
+    // and again must never cost the default. Nor does the release of a video held since its
+    // source loaded, which is rule 1 arriving late. Any other hold of the site's is rule 4's.
+    const uncounted = state.hold === 'input' || state.rateBefore === null;
+    return uncounted ? toTarget(released, rate, defaultSpeed) : undoReset(released, rate, now, defaultSpeed);
   }
 
-  // Already at the target: nothing to choose and nothing to undo. This is also where our own
-  // echo ends up when one of the page's events, still waiting, was taken for it (rule 2).
-  if (rate === targetSpeed(state, defaultSpeed)) return { state, action: NONE };
-
-  if (afterInput) {
+  // Input already read as a seek can't be a choice as well: whatever else follows it (a second
+  // write of the site's once the seek is done, our own echo arriving late) is rule 4's.
+  if (freshInput) {
     // Rule 3: the user's change.
     if (!snap.seeking) return { state: { ...state, override: rate }, action: NONE };
     // The change came with a seek, so the input moved the playhead and the speed is the site's
     // (a press and release too quick for the hold between them to be seen). Like the end of
     // a hold: back to the target, uncounted, once per input.
-    if (freshInput) return toTarget({ ...state, seekInputAt: lastInputAt }, rate, defaultSpeed);
+    return toTarget({ ...state, seekInputAt: lastInputAt }, rate, defaultSpeed);
   }
 
   return undoReset(state, rate, now, defaultSpeed);
