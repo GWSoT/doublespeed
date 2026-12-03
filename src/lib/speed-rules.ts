@@ -59,11 +59,11 @@ export interface VideoState {
   expected: readonly number[];
   /**
    * The speed of our last write, once every write has had its event, with when that event was
-   * counted and the latest input at that time. Events that read the same speed are ours too,
-   * arriving late, for as long as no newer input could have chosen it, and within
-   * `ECHO_WINDOW_MS` in any case: the page's own events, waiting ahead of ours, were counted in
-   * its place. A page that writes several speeds in one go queues an event for each, and all
-   * of them read the last.
+   * counted and the latest input at that time. Events that read the same speed within
+   * `ECHO_WINDOW_MS` are ours too, arriving late: the page's own events, waiting ahead of ours,
+   * were counted in its place (a page that writes several speeds in one go queues an event for
+   * each, and all of them read the last). So is one event after that, on a busy page, while no
+   * newer input could have chosen the speed.
    */
   echoed: { rate: number; at: number; inputAt: number | null } | null;
   /** When we undid recent site resets, for the back-off. */
@@ -202,7 +202,9 @@ export function onControl(
   const held = prev.hold !== null || snap.playbackRate === 0;
   const speed = commandedSpeed(command, held ? targetSpeed(prev, defaultSpeed) : snap.playbackRate, defaultSpeed);
   const hold = prev.hold ?? (held ? 'input' : null);
-  const state: VideoState = { ...prev, status: 'applied', override: speed, resets: [], hold };
+  // A hold first seen here has no input recorded yet: its own event, or its release, brings it.
+  const seekInputAt = prev.hold === null && held ? null : prev.seekInputAt;
+  const state: VideoState = { ...prev, status: 'applied', override: speed, resets: [], hold, seekInputAt };
   const step = held || snap.playbackRate === speed ? { state, action: NONE } : setRate(state, speed);
   return { ...step, speed };
 }
@@ -230,11 +232,13 @@ export function onRateChange(
   }
   // Our own echo, late: nothing changed, so there's nothing to choose and nothing to undo.
   // Never on a held video: we don't write to one, so its next event is the site letting go.
-  const echoes =
-    prev.echoed !== null &&
-    rate === prev.echoed.rate &&
-    (lastInputAt === prev.echoed.inputAt || now - prev.echoed.at <= ECHO_WINDOW_MS);
-  if (echoes && prev.hold === null) return { state: prev, action: NONE };
+  // Nor at a speed that is no longer the target: that one needs undoing, whoever set it.
+  const echoed = prev.hold === null && rate === targetSpeed(prev, defaultSpeed) ? prev.echoed : null;
+  if (echoed !== null && rate === echoed.rate) {
+    if (now - echoed.at <= ECHO_WINDOW_MS) return { state: prev, action: NONE };
+    // Later than that, one more: a menu's pick of this very speed queues two events.
+    if (lastInputAt === echoed.inputAt) return { state: { ...prev, echoed: null }, action: NONE };
+  }
   // Someone else changed the speed after our writes: what's left of them can't be told apart.
   const state: VideoState = { ...prev, expected: [], echoed: null };
 
@@ -250,8 +254,12 @@ export function onRateChange(
   /** Input not yet read as a seek: what follows it is the user's doing. */
   const freshInput = afterInput && lastInputAt !== state.seekInputAt;
 
-  /** The input that goes with the user's hold is the seek's, whichever event shows it first. */
-  const heldInputAt = state.hold === 'input' && freshInput ? lastInputAt : state.seekInputAt;
+  /**
+   * The input that began the user's hold is the seek's. A hold our controls saw first has none
+   * recorded: whichever event shows it first brings it.
+   */
+  const heldInputAt =
+    state.hold === 'input' && state.seekInputAt === null && freshInput ? lastInputAt : state.seekInputAt;
 
   // A hold begins: the site stopped the video (Facebook does while the pointer is down on its
   // seek bar). No menu offers 0, so it's never the user's choice, and undoing it would play

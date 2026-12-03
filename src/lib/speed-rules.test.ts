@@ -369,6 +369,36 @@ describe('holds: a speed of 0 is the site stopping the video, not a speed', () =
     expect(echo.state).toMatchObject({ override: null, resets: [] });
   });
 
+  it('a pick of the speed we just set, long after our echo and with the same press, is still a choice', () => {
+    const [loaded] = media(snap({ playbackRate: 0 }));
+    // A press on a menu at 10; the player lets go at 20, and our echo is counted at 21.
+    let state = onRateChange(loaded!.state, snap({ playbackRate: 1 }), 20, 10, DEFAULT).state;
+    state = onRateChange(state, snap({ playbackRate: DEFAULT }), 21, 10, DEFAULT).state;
+    // The click picks 2× at 400, through a write of 1× and then the pick: two events read it.
+    const first = onRateChange(state, snap({ playbackRate: DEFAULT }), 400, 10, DEFAULT);
+    const second = onRateChange(first.state, snap({ playbackRate: DEFAULT }), 401, 10, DEFAULT);
+    expect(second.action).toEqual({ kind: 'none' });
+    expect(second.state.override).toBe(DEFAULT);
+  });
+
+  it('an echo of a speed that is no longer the target isn’t ours to ignore', () => {
+    // The default became 1× while the site had the video at 1×, so nothing was written; the
+    // site then puts back the 2× we had set, with no input.
+    const step = onRateChange(appliedAt2(), snap({ playbackRate: DEFAULT }), 5000, null, 1);
+    expect(step.action).toEqual({ kind: 'set-rate', rate: 1 });
+  });
+
+  it('a release doesn’t swap the seek’s recorded press for a newer one: a pick with that press is a choice', () => {
+    const held = scrubStart(appliedAt2(), 1000);
+    // A press on a menu's 1.5× at 1900; the player lets go at 1950, before the click.
+    let state = release(held, 1950, 1900).state;
+    expect(state.seekInputAt).toBe(1000);
+    state = onRateChange(state, snap({ playbackRate: DEFAULT }), 1951, 1900, DEFAULT).state; // our echo
+    const step = onRateChange(state, snap({ playbackRate: 1.5 }), 2000, 1900, DEFAULT);
+    expect(step.action).toEqual({ kind: 'none' });
+    expect(step.state.override).toBe(1.5);
+  });
+
   it('a release of the site’s own hold doesn’t use up a click: the speed picked with it is a choice', () => {
     const held = onRateChange(appliedAt2(), snap({ playbackRate: 0 }), 4000, null, DEFAULT).state;
     // The press on a menu's 1.5× lands at 4400; the site happens to let go before the click.
