@@ -383,6 +383,21 @@ describe('holds: a speed of 0 is the site stopping the video, not a speed', () =
     expect(step.action).toEqual({ kind: 'none' });
     expect(step.state.override).toBe(DEFAULT);
   });
+
+  it('a new default that lands between a release and its event settles the hold', () => {
+    const held = onRateChange(appliedAt2(), snap({ playbackRate: 0 }), 4000, null, DEFAULT).state;
+    // The site has let go to the old default; its event is still on its way.
+    const moved = onDefaultChange(held, snap({ playbackRate: DEFAULT }), DEFAULT, 3);
+    expect(moved.action).toEqual({ kind: 'set-rate', rate: 3 });
+    expect(moved.state.hold).toBeNull();
+    // That event reads our 3× and is taken for our echo; ours, after it, is the late one.
+    let state = onRateChange(moved.state, snap({ playbackRate: 3 }), 4501, null, 3).state;
+    state = onRateChange(state, snap({ playbackRate: 3 }), 4502, null, 3).state;
+    // The video isn't held any more: the next pick is the user's choice, not a release.
+    const step = onRateChange(state, snap({ playbackRate: 1.5 }), 9050, 9000, 3);
+    expect(step.action).toEqual({ kind: 'none' });
+    expect(step.state.override).toBe(1.5);
+  });
 });
 
 describe('onControl (rule 5: our controls)', () => {

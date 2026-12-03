@@ -161,7 +161,10 @@ export function onDefaultChange(prev: VideoState, snap: VideoSnapshot, from: num
   }
   const rate = snap.playbackRate;
   if (rate === to || (rate !== from && rate !== prev.expected.at(-1))) return { state: prev, action: NONE };
-  return setRate(prev, to);
+  // A video still marked as held here has been let go to the old default, with that event on
+  // its way: this write settles the release, so the event is no longer the end of a hold.
+  const state: VideoState = prev.hold === null ? prev : { ...prev, hold: null, rateBefore: prev.rateBefore ?? rate };
+  return setRate(state, to);
 }
 
 /**
