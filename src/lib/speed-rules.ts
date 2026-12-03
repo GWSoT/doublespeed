@@ -63,7 +63,8 @@ export interface VideoState {
    * `ECHO_WINDOW_MS` are ours too, arriving late: the page's own events, waiting ahead of ours,
    * were counted in its place (a page that writes several speeds in one go queues an event for
    * each, and all of them read the last). So is one event after that, on a busy page, while no
-   * newer input could have chosen the speed.
+   * newer input could have chosen the speed. Only while that speed is still the target, and
+   * never on a held video.
    */
   echoed: { rate: number; at: number; inputAt: number | null } | null;
   /** When we undid recent site resets, for the back-off. */
@@ -236,7 +237,9 @@ export function onRateChange(
   const echoed = prev.hold === null && rate === targetSpeed(prev, defaultSpeed) ? prev.echoed : null;
   if (echoed !== null && rate === echoed.rate) {
     if (now - echoed.at <= ECHO_WINDOW_MS) return { state: prev, action: NONE };
-    // Later than that, one more: a menu's pick of this very speed queues two events.
+    // Later than that, one more: a menu's pick of this very speed queues two events. The two
+    // can't be told apart, so a player that lets go with three writes at once, on a page busy
+    // enough to hold two of our events up this long, still gets an override equal to the target.
     if (lastInputAt === echoed.inputAt) return { state: { ...prev, echoed: null }, action: NONE };
   }
   // Someone else changed the speed after our writes: what's left of them can't be told apart.
