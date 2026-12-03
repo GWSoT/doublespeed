@@ -95,3 +95,79 @@ test('a player that fights back is left alone after a few rounds, without loopin
   expect(previous).toBeLessThanOrEqual(12);
   expect(await rate(page)).toBe(1);
 });
+
+test.describe('a player that holds the video still while the user scrubs (Facebook reels)', () => {
+  const bar = (page: Page) => page.locator('#bar');
+  /** A point on the seek bar, as a fraction of its width. */
+  async function barPoint(page: Page, fraction: number) {
+    const box = (await bar(page).boundingBox())!;
+    return { x: box.x + box.width * fraction, y: box.y + box.height / 2 };
+  }
+
+  test.beforeEach(async ({ page }) => {
+    await page.goto('/scrub.html');
+    await expect.poll(() => rate(page)).toBe(DEFAULT);
+  });
+
+  test('a click on the seek bar is not mistaken for choosing 1×', async ({ page }) => {
+    await bar(page).click();
+    await expect.poll(() => global(page, 'seeks')).toBe(1);
+    await expect.poll(() => rate(page)).toBe(DEFAULT);
+    await page.waitForTimeout(1200); // past the input window
+    expect(await rate(page)).toBe(DEFAULT);
+  });
+
+  test('a slow drag holds the video still, then plays on at the default speed', async ({ page }) => {
+    const from = await barPoint(page, 0.2);
+    const to = await barPoint(page, 0.6);
+    await page.mouse.move(from.x, from.y);
+    await page.mouse.down();
+    await expect.poll(() => rate(page)).toBe(0);
+    await page.mouse.move(to.x, to.y, { steps: 5 });
+    await page.waitForTimeout(1200); // past the input window, still held
+    expect(await rate(page)).toBe(0);
+
+    await page.mouse.up();
+    await expect.poll(() => global(page, 'seeks')).toBe(1);
+    await expect.poll(() => rate(page)).toBe(DEFAULT);
+  });
+
+  test("the user's own speed comes back after a scrub", async ({ page }) => {
+    await page.locator('#pick').click();
+    await expect.poll(() => rate(page)).toBe(1.5);
+
+    await bar(page).click();
+    await expect.poll(() => global(page, 'seeks')).toBe(1);
+    await expect.poll(() => rate(page)).toBe(1.5);
+  });
+
+  test('scrubbing many times in a row never wears the default down', async ({ page }) => {
+    for (let i = 1; i <= 8; i++) {
+      await bar(page).click({ position: { x: 20 * i, y: 10 } });
+      await expect.poll(() => global(page, 'seeks')).toBe(i);
+      await expect.poll(() => rate(page)).toBe(DEFAULT);
+    }
+  });
+
+  test('a hold the player makes by itself is left alone, and its release is undone', async ({ page }) => {
+    await page.evaluate(() => (window as unknown as { player: { hold(): void } }).player.hold());
+    await page.waitForTimeout(300);
+    expect(await rate(page)).toBe(0);
+
+    await page.evaluate(() => (window as unknown as { player: { release(): void } }).player.release());
+    await expect.poll(() => rate(page)).toBe(DEFAULT);
+  });
+
+  test("a video held still while it loads gets the default, and the player's own speed back when the site is turned off", async ({
+    page,
+    storage,
+  }) => {
+    await page.goto('/scrub.html?held');
+    await expect.poll(() => rate(page)).toBe(DEFAULT);
+
+    await storage.disableSite('localhost');
+    await expect.poll(() => rate(page)).toBe(1);
+    await page.waitForTimeout(300);
+    expect(await rate(page)).toBe(1);
+  });
+});
