@@ -226,9 +226,9 @@ export function onRateChange(
     return { state: { ...prev, expected, echoed: expected.length === 0 ? { rate, at: now } : null }, action: NONE };
   }
   // Our own echo, late: nothing changed, so there's nothing to choose and nothing to undo.
-  if (prev.echoed !== null && rate === prev.echoed.rate && now - prev.echoed.at <= ECHO_WINDOW_MS) {
-    return { state: prev, action: NONE };
-  }
+  // Never on a held video: we don't write to one, so its next event is the site letting go.
+  const echoes = prev.echoed !== null && rate === prev.echoed.rate && now - prev.echoed.at <= ECHO_WINDOW_MS;
+  if (echoes && prev.hold === null) return { state: prev, action: NONE };
   // Someone else changed the speed after our writes: what's left of them can't be told apart.
   const state: VideoState = { ...prev, expected: [], echoed: null };
 

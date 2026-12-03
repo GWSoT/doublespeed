@@ -388,6 +388,15 @@ describe('holds: a speed of 0 is the site stopping the video, not a speed', () =
     expect(again.state.override).toBe(2.25);
   });
 
+  it('a release back to the speed we just set still ends a hold our controls saw first', () => {
+    // Our echo of 2× was counted at 5. The site holds the video, our command sees the 0, and the
+    // site lets go back to 2×, all before any of those events is read.
+    const control = onControl(appliedAt2(), snap({ playbackRate: 0 }), 'speed-up', DEFAULT)!;
+    const step = onRateChange(control.state, snap({ playbackRate: DEFAULT }), 40, null, DEFAULT);
+    expect(step.action).toEqual({ kind: 'set-rate', rate: 2.25 });
+    expect(step.state).toMatchObject({ hold: null, override: 2.25 });
+  });
+
   it('a hold our controls saw first learns its input from the hold’s own event', () => {
     const control = onControl(appliedAt2(), snap({ playbackRate: 0 }), 'speed-up', DEFAULT)!;
     const held = onRateChange(control.state, snap({ playbackRate: 0 }), 1015, 1000, DEFAULT).state;
