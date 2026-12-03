@@ -358,6 +358,17 @@ describe('holds: a speed of 0 is the site stopping the video, not a speed', () =
     expect(state).toMatchObject({ override: null, resets: [] });
   });
 
+  it('our echo arriving long after, on a busy page, is still ours while no newer input could have chosen it', () => {
+    const [loaded] = media(snap({ playbackRate: 0 }));
+    // The player lets go with two writes in one go, right after a click at 10.
+    const first = onRateChange(loaded!.state, snap({ playbackRate: 1 }), 20, 10, DEFAULT);
+    const second = onRateChange(first.state, snap({ playbackRate: DEFAULT }), 21, 10, DEFAULT);
+    // Our own event is held up past the echo window; the click is still the latest input.
+    const echo = onRateChange(second.state, snap({ playbackRate: DEFAULT }), 171, 10, DEFAULT);
+    expect(echo.action).toEqual({ kind: 'none' });
+    expect(echo.state).toMatchObject({ override: null, resets: [] });
+  });
+
   it('a release of the site’s own hold doesn’t use up a click: the speed picked with it is a choice', () => {
     const held = onRateChange(appliedAt2(), snap({ playbackRate: 0 }), 4000, null, DEFAULT).state;
     // The press on a menu's 1.5× lands at 4400; the site happens to let go before the click.
@@ -422,6 +433,9 @@ describe('holds: a speed of 0 is the site stopping the video, not a speed', () =
     const step = onRateChange(appliedAt2(), snap({ playbackRate: DEFAULT }), 1005, 1000, DEFAULT);
     expect(step.action).toEqual({ kind: 'none' });
     expect(step.state.override).toBe(DEFAULT);
+    const second = onRateChange(step.state, snap({ playbackRate: DEFAULT }), 1006, 1000, DEFAULT);
+    expect(second.action).toEqual({ kind: 'none' });
+    expect(second.state.override).toBe(DEFAULT);
   });
 
   it('a new default that lands between a release and its event settles the hold', () => {

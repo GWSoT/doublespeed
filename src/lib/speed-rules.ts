@@ -14,7 +14,7 @@ export const USER_INPUT_WINDOW_MS = 1000;
 /** More site resets than this within `RESET_WINDOW_MS` and we stop fighting (rule 4). */
 export const RESET_LIMIT = 5;
 export const RESET_WINDOW_MS = 10_000;
-/** Events that read the speed we set, this soon after our write's own event, are ours too (rule 2). */
+/** Events that read the speed we set, this soon after our write's own event, are ours whatever the input (rule 2). */
 export const ECHO_WINDOW_MS = 100;
 
 export interface VideoSnapshot {
@@ -58,12 +58,14 @@ export interface VideoState {
    */
   expected: readonly number[];
   /**
-   * The speed of our last write and when its event was counted, once every write has had one.
-   * Events that read the same speed within `ECHO_WINDOW_MS` are ours too, arriving late: the
-   * page's own events, waiting ahead of ours, were counted in its place. A page that writes
-   * several speeds in one go queues an event for each, and all of them read the last.
+   * The speed of our last write, once every write has had its event, with when that event was
+   * counted and the latest input at that time. Events that read the same speed are ours too,
+   * arriving late, for as long as no newer input could have chosen it, and within
+   * `ECHO_WINDOW_MS` in any case: the page's own events, waiting ahead of ours, were counted in
+   * its place. A page that writes several speeds in one go queues an event for each, and all
+   * of them read the last.
    */
-  echoed: { rate: number; at: number } | null;
+  echoed: { rate: number; at: number; inputAt: number | null } | null;
   /** When we undid recent site resets, for the back-off. */
   resets: readonly number[];
   /**
@@ -223,11 +225,15 @@ export function onRateChange(
   // so this event is one of ours; it accounts for the oldest write still waiting.
   if (prev.expected.length > 0 && rate === prev.expected.at(-1)) {
     const expected = prev.expected.slice(1);
-    return { state: { ...prev, expected, echoed: expected.length === 0 ? { rate, at: now } : null }, action: NONE };
+    const echoed = expected.length === 0 ? { rate, at: now, inputAt: lastInputAt } : null;
+    return { state: { ...prev, expected, echoed }, action: NONE };
   }
   // Our own echo, late: nothing changed, so there's nothing to choose and nothing to undo.
   // Never on a held video: we don't write to one, so its next event is the site letting go.
-  const echoes = prev.echoed !== null && rate === prev.echoed.rate && now - prev.echoed.at <= ECHO_WINDOW_MS;
+  const echoes =
+    prev.echoed !== null &&
+    rate === prev.echoed.rate &&
+    (lastInputAt === prev.echoed.inputAt || now - prev.echoed.at <= ECHO_WINDOW_MS);
   if (echoes && prev.hold === null) return { state: prev, action: NONE };
   // Someone else changed the speed after our writes: what's left of them can't be told apart.
   const state: VideoState = { ...prev, expected: [], echoed: null };
