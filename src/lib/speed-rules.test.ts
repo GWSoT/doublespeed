@@ -382,6 +382,21 @@ describe('holds: a speed of 0 is the site stopping the video, not a speed', () =
     const echo = onRateChange(second.state, snap({ playbackRate: 2.25 }), 1017, 1000, DEFAULT);
     expect(echo.action).toEqual({ kind: 'none' });
     expect(echo.state).toMatchObject({ override: 2.25, resets: [] });
+    // The press was the seek's: the player's 1× once more when the seek is done is a site reset.
+    const again = onRateChange(echo.state, snap({ playbackRate: 1 }), 1300, 1000, DEFAULT);
+    expect(again.action).toEqual({ kind: 'set-rate', rate: 2.25 });
+    expect(again.state.override).toBe(2.25);
+  });
+
+  it('a hold our controls saw first learns its input from the hold’s own event', () => {
+    const control = onControl(appliedAt2(), snap({ playbackRate: 0 }), 'speed-up', DEFAULT)!;
+    const held = onRateChange(control.state, snap({ playbackRate: 0 }), 1015, 1000, DEFAULT).state;
+    expect(held).toMatchObject({ hold: 'input', seekInputAt: 1000 });
+    let state = release(held, 1400, 1000).state;
+    state = onRateChange(state, snap({ playbackRate: 2.25 }), 1401, 1000, DEFAULT).state; // our echo
+    const again = onRateChange(state, snap({ playbackRate: 1 }), 1600, 1000, DEFAULT);
+    expect(again.action).toEqual({ kind: 'set-rate', rate: 2.25 });
+    expect(again.state.override).toBe(2.25);
   });
 
   it('input read as a seek isn’t read as a choice afterwards: a later write of the site’s is a site reset', () => {

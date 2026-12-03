@@ -244,11 +244,15 @@ export function onRateChange(
   /** Input not yet read as a seek: what follows it is the user's doing. */
   const freshInput = afterInput && lastInputAt !== state.seekInputAt;
 
+  /** The input that goes with the user's hold is the seek's, whichever event shows it first. */
+  const heldInputAt = state.hold === 'input' && freshInput ? lastInputAt : state.seekInputAt;
+
   // A hold begins: the site stopped the video (Facebook does while the pointer is down on its
   // seek bar). No menu offers 0, so it's never the user's choice, and undoing it would play
   // the video under their finger.
   if (rate === 0) {
-    if (state.hold !== null) return { state, action: NONE };
+    // Already held: a hold our controls saw first learns here which input began it.
+    if (state.hold !== null) return { state: { ...state, seekInputAt: heldInputAt }, action: NONE };
     return {
       state: freshInput ? { ...state, hold: 'input', seekInputAt: lastInputAt } : { ...state, hold: 'site' },
       action: NONE,
@@ -258,7 +262,12 @@ export function onRateChange(
   // A hold ends: the site put back its own speed, which is no choice either, however soon
   // after the input. The video goes back to its target speed.
   if (state.hold !== null) {
-    const released: VideoState = { ...state, hold: null, rateBefore: state.rateBefore ?? rate };
+    const released: VideoState = {
+      ...state,
+      hold: null,
+      rateBefore: state.rateBefore ?? rate,
+      seekInputAt: heldInputAt,
+    };
     // The user's scrub can't loop, so it doesn't count towards the back-off: seeking again
     // and again must never cost the default. Nor does the release of a video held since its
     // source loaded, which is rule 1 arriving late. Any other hold of the site's is rule 4's.
