@@ -14,6 +14,8 @@ export const USER_INPUT_WINDOW_MS = 1000;
 /** More site resets than this within `RESET_WINDOW_MS` and we stop fighting (rule 4). */
 export const RESET_LIMIT = 5;
 export const RESET_WINDOW_MS = 10_000;
+/** Events that read the speed we set, this soon after our write's own event, are ours too (rule 2). */
+export const ECHO_WINDOW_MS = 100;
 
 export interface VideoSnapshot {
   /**
@@ -56,17 +58,18 @@ export interface VideoState {
    */
   expected: readonly number[];
   /**
-   * The speed of our last write, once every write has had its event. One more event that reads
-   * it is ours too, arriving late: one of the page's events, waiting ahead of it, was counted
-   * in its place. A page's own change back to this speed queues at least two such events.
+   * The speed of our last write and when its event was counted, once every write has had one.
+   * Events that read the same speed within `ECHO_WINDOW_MS` are ours too, arriving late: the
+   * page's own events, waiting ahead of ours, were counted in its place. A page that writes
+   * several speeds in one go queues an event for each, and all of them read the last.
    */
-  echoed: number | null;
+  echoed: { rate: number; at: number } | null;
   /** When we undid recent site resets, for the back-off. */
   resets: readonly number[];
   /**
    * A hold (SPEC §3.1): the site has stopped the video with a speed of 0. `'input'` when it
-   * began right after the user's input (a press on a seek bar), `'site'` otherwise, and `null`
-   * when the video isn't held.
+   * began right after the user's input (a press on a seek bar) or our controls first saw it,
+   * `'site'` otherwise, and `null` when the video isn't held.
    */
   hold: 'input' | 'site' | null;
   /**
@@ -192,11 +195,11 @@ export function onControl(
   if (!prev || prev.source !== snap.source || (prev.status !== 'applied' && prev.status !== 'yielded')) return null;
   // A held video stays held: the command counts from the speed the video is going back to,
   // and the new override arrives when the site lets go. The video's own speed tells of a hold
-  // the rules haven't seen begin: on a source they had yielded it's recorded here, and on any
-  // other its `ratechange` is still on its way and says whose hold it is.
+  // the rules haven't seen begin (on a source they had yielded, or with its `ratechange` still
+  // on its way). The user just asked for a speed, so that hold's release isn't counted.
   const held = prev.hold !== null || snap.playbackRate === 0;
   const speed = commandedSpeed(command, held ? targetSpeed(prev, defaultSpeed) : snap.playbackRate, defaultSpeed);
-  const hold = prev.hold ?? (held && prev.status === 'yielded' ? 'site' : null);
+  const hold = prev.hold ?? (held ? 'input' : null);
   const state: VideoState = { ...prev, status: 'applied', override: speed, resets: [], hold };
   const step = held || snap.playbackRate === speed ? { state, action: NONE } : setRate(state, speed);
   return { ...step, speed };
@@ -220,12 +223,14 @@ export function onRateChange(
   // so this event is one of ours; it accounts for the oldest write still waiting.
   if (prev.expected.length > 0 && rate === prev.expected.at(-1)) {
     const expected = prev.expected.slice(1);
-    return { state: { ...prev, expected, echoed: expected.length === 0 ? rate : null }, action: NONE };
+    return { state: { ...prev, expected, echoed: expected.length === 0 ? { rate, at: now } : null }, action: NONE };
+  }
+  // Our own echo, late: nothing changed, so there's nothing to choose and nothing to undo.
+  if (prev.echoed !== null && rate === prev.echoed.rate && now - prev.echoed.at <= ECHO_WINDOW_MS) {
+    return { state: prev, action: NONE };
   }
   // Someone else changed the speed after our writes: what's left of them can't be told apart.
   const state: VideoState = { ...prev, expected: [], echoed: null };
-  // Our own echo, late: nothing changed, so there's nothing to choose and nothing to undo.
-  if (rate === prev.echoed) return { state, action: NONE };
 
   // The input must come after the rules took over this source: a click on "next video" lands
   // before the new source loads, so the site's reset that follows it isn't mistaken for a

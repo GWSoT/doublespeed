@@ -99,7 +99,7 @@ For each video, in each frame:
    Otherwise wait for metadata; if it's a live video, do nothing; else remember the speed the
    video had before we touched it and set the default speed.
 2. **Our change.** Before setting a speed we record it as expected; the `ratechange` that
-   matches is ignored.
+   matches is ignored, and so is any other that reads the same speed right after it.
 3. **User change.** A `ratechange` within ~1 s of a trusted `pointerdown` or `keydown` in that
    frame becomes the video's override, if that input came after rule 1 applied the default to
    the current source. A click on "next video" happens before the new source loads, so the
